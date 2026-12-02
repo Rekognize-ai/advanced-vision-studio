@@ -2,6 +2,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
 import Demo from "./pages/Demo";
 
 const queryClient = new QueryClient();
@@ -11,7 +12,11 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <Demo />
+      <BrowserRouter>
+        <Routes>
+          <Route path="*" element={<Demo />} />
+        </Routes>
+      </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>
 );

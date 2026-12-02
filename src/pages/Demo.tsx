@@ -1,21 +1,28 @@
 import { useState, useRef, useEffect, useCallback } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Upload, Camera, RotateCcw, Lightbulb, CheckCircle2, XCircle, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { loadModels, analyzeFace, compareFaces, getFacialFeatures, estimateEthnicity, type FaceAnalysis } from "@/lib/faceApi";
+import { loadModels, analyzeFace, compareFaces } from "@/lib/faceApi";
+import { canUseImageTools } from "@/lib/consent";
 import * as faceapi from 'face-api.js';
 import rekognizeLogo from "@/assets/rekognize-logo.svg";
 
 const Demo = () => {
+  const location = useLocation();
+  const knownPages = ["/verify", "/identify", "/performance", "/transparency", "/privacy"];
+  const currentPage = knownPages.includes(location.pathname) ? location.pathname : "/verify";
+  const isVerifyPage = currentPage === "/verify";
+  const [consentGiven, setConsentGiven] = useState(false);
+  const [allowModelImprovement, setAllowModelImprovement] = useState(false);
+  const imageToolsEnabled = canUseImageTools(consentGiven, isVerifyPage);
   const [referenceImage, setReferenceImage] = useState<string | null>(null);
   const [comparisonImage, setComparisonImage] = useState<string | null>(null);
   const [isComparing, setIsComparing] = useState(false);
-  const [modelsLoading, setModelsLoading] = useState(true);
+  const [modelsLoading, setModelsLoading] = useState(false);
   const [result, setResult] = useState<{ 
     match: boolean; 
     confidence: number;
-    referenceAnalysis: FaceAnalysis | null;
-    comparisonAnalysis: FaceAnalysis | null;
   } | null>(null);
   const [showCamera, setShowCamera] = useState<"reference" | "comparison" | null>(null);
   const [referenceFaceBox, setReferenceFaceBox] = useState<any>(null);
@@ -39,22 +46,31 @@ const Demo = () => {
   const { toast } = useToast();
 
   useEffect(() => {
+    if (!imageToolsEnabled) return;
+
+    let active = true;
+    setModelsLoading(true);
     loadModels()
       .then(() => {
+        if (!active) return;
         setModelsLoading(false);
         toast({
-          title: "AI Models Loaded",
-          description: "Face detection and analysis ready!",
+          title: "Face verification ready",
+          description: "You can now upload or capture images.",
         });
       })
       .catch(() => {
+        if (!active) return;
         toast({
-          title: "Error Loading Models",
+          title: "Unable to load face models",
           description: "Please refresh the page to try again.",
           variant: "destructive",
         });
       });
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [imageToolsEnabled, toast]);
 
   // Auto-detect faces when images are loaded
   useEffect(() => {
@@ -109,6 +125,7 @@ const Demo = () => {
     event: React.ChangeEvent<HTMLInputElement>,
     type: "reference" | "comparison"
   ) => {
+    if (!imageToolsEnabled) return;
     const file = event.target.files?.[0];
     if (file) {
       const reader = new FileReader();
@@ -306,6 +323,7 @@ const Demo = () => {
   }, [autoCapturing, countdown, capturePhoto]);
 
   const startCamera = async (type: "reference" | "comparison") => {
+    if (!imageToolsEnabled) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ 
         video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } } 
@@ -370,12 +388,7 @@ const Demo = () => {
       const similarity = compareFaces(refAnalysis.descriptor, compAnalysis.descriptor);
       const match = similarity >= 60; // Threshold for match
 
-      setResult({ 
-        match, 
-        confidence: similarity,
-        referenceAnalysis: refAnalysis,
-        comparisonAnalysis: compAnalysis,
-      });
+      setResult({ match, confidence: similarity });
 
       toast({
         title: "Analysis Complete",
@@ -404,22 +417,53 @@ const Demo = () => {
     if (comparisonInputRef.current) comparisonInputRef.current.value = "";
   };
 
+  useEffect(() => {
+    if (imageToolsEnabled) return;
+    setReferenceImage(null);
+    setComparisonImage(null);
+    setResult(null);
+    stopCamera();
+    if (referenceInputRef.current) referenceInputRef.current.value = "";
+    if (comparisonInputRef.current) comparisonInputRef.current.value = "";
+  }, [imageToolsEnabled, stopCamera]);
+
   return (
     <div className="min-h-screen bg-background">
-      <div className="container mx-auto px-4 pt-12 pb-24">
-        {/* Logo */}
-        <div className="flex justify-center mb-8">
-          <img src={rekognizeLogo} alt="Rekognize" className="h-16 md:h-20" />
+      <header className="border-b border-border bg-card/80">
+        <div className="container mx-auto flex flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <Link to="/verify" aria-label="RekognizeAI Verify" className="flex shrink-0 items-center">
+            <img src={rekognizeLogo} alt="RekognizeAI" className="h-10 w-auto" />
+          </Link>
+          <nav aria-label="Main navigation" className="flex flex-wrap gap-x-6 gap-y-2">
+            {[
+              ["Verify", "/verify"],
+              ["Identify", "/identify"],
+              ["Performance", "/performance"],
+              ["Transparency", "/transparency"],
+              ["Privacy", "/privacy"],
+            ].map(([label, href]) => (
+              <Link
+                key={href}
+                to={href}
+                aria-current={currentPage === href ? "page" : undefined}
+                className={`text-sm font-semibold transition-colors ${currentPage === href ? "text-primary" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                {label}
+              </Link>
+            ))}
+          </nav>
         </div>
+      </header>
 
+      {isVerifyPage ? (
+      <div className="container mx-auto px-4 pt-12 pb-24">
         {/* Header */}
         <div className="text-center max-w-4xl mx-auto mb-12">
           <h1 className="text-4xl md:text-5xl font-bold mb-6">
-            Face Comparison Demo
+            Verify a Face
           </h1>
           <p className="text-lg text-muted-foreground mb-4">
-            Compare two face images to determine if they belong to the same person. 
-            Upload images or capture them directly using your camera with advanced face detection.
+            Face verification and identification, built for fairness.
           </p>
           <div className="inline-flex items-center space-x-2 bg-secondary/10 border border-secondary/20 rounded-lg px-4 py-3">
             <Lightbulb className="w-5 h-5 text-secondary" />
@@ -428,6 +472,35 @@ const Demo = () => {
             </span>
           </div>
         </div>
+
+        <section aria-labelledby="consent-heading" className="mx-auto mb-10 max-w-5xl rounded-xl border border-border bg-card p-5 shadow-elegant md:p-6">
+          <h2 id="consent-heading" className="mb-2 text-lg font-bold">Before you begin</h2>
+          <p className="mb-4 text-sm text-muted-foreground">
+            Images are processed in your browser for this session only and deleted automatically when you reset or leave this page.
+          </p>
+          <label className="mb-3 flex cursor-pointer items-start gap-3 text-sm">
+            <input
+              type="checkbox"
+              checked={consentGiven}
+              onChange={(event) => setConsentGiven(event.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-primary"
+            />
+            <span className="font-medium">I confirm I have the right to use these images and agree to this processing</span>
+          </label>
+          <label className="mb-2 flex cursor-pointer items-start gap-3 text-sm">
+            <input
+              type="checkbox"
+              checked={allowModelImprovement}
+              onChange={(event) => setAllowModelImprovement(event.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-primary"
+            />
+            <span>Allow RekognizeAI to keep my image to improve the model <span className="text-muted-foreground">(optional)</span></span>
+          </label>
+          <p className="mb-3 ml-7 text-xs text-muted-foreground">
+            Image retention is not enabled in this demo; this choice does not upload or save your images.
+          </p>
+          <p className="text-xs text-muted-foreground">You must be 18 or older to use this demo.</p>
+        </section>
 
         {/* Camera Modal */}
         {showCamera && (
@@ -622,6 +695,7 @@ const Demo = () => {
                 onClick={() => referenceInputRef.current?.click()}
                 variant="outline"
                 className="font-semibold"
+                disabled={!imageToolsEnabled}
               >
                 <Upload className="mr-2 w-4 h-4" />
                 Upload
@@ -630,6 +704,7 @@ const Demo = () => {
                 onClick={() => startCamera("reference")}
                 variant="outline"
                 className="font-semibold"
+                disabled={!imageToolsEnabled}
               >
                 <Camera className="mr-2 w-4 h-4" />
                 Capture
@@ -640,6 +715,7 @@ const Demo = () => {
               type="file"
               accept="image/*"
               onChange={(e) => handleImageUpload(e, "reference")}
+              disabled={!imageToolsEnabled}
               className="hidden"
             />
           </div>
@@ -698,6 +774,7 @@ const Demo = () => {
                 onClick={() => comparisonInputRef.current?.click()}
                 variant="outline"
                 className="font-semibold"
+                disabled={!imageToolsEnabled}
               >
                 <Upload className="mr-2 w-4 h-4" />
                 Upload
@@ -706,6 +783,7 @@ const Demo = () => {
                 onClick={() => startCamera("comparison")}
                 variant="outline"
                 className="font-semibold"
+                disabled={!imageToolsEnabled}
               >
                 <Camera className="mr-2 w-4 h-4" />
                 Capture
@@ -716,6 +794,7 @@ const Demo = () => {
               type="file"
               accept="image/*"
               onChange={(e) => handleImageUpload(e, "comparison")}
+              disabled={!imageToolsEnabled}
               className="hidden"
             />
           </div>
@@ -725,14 +804,14 @@ const Demo = () => {
         <div className="flex flex-col sm:flex-row gap-4 justify-center mb-8">
           <Button
             onClick={performComparison}
-            disabled={isComparing || modelsLoading || !referenceImage || !comparisonImage}
+            disabled={!imageToolsEnabled || isComparing || modelsLoading || !referenceImage || !comparisonImage}
             className="gradient-primary text-white font-semibold shadow-glow hover:scale-105 transition-smooth"
             size="lg"
           >
             {modelsLoading ? (
               <>
                 <Loader2 className="mr-2 w-5 h-5 animate-spin" />
-                Loading AI Models...
+                Loading face models...
               </>
             ) : isComparing ? (
               <>
@@ -740,7 +819,7 @@ const Demo = () => {
                 Analyzing Faces...
               </>
             ) : (
-              "Compare Faces with AI"
+              "Verify Faces"
             )}
           </Button>
           <Button
@@ -788,189 +867,66 @@ const Demo = () => {
               </div>
             </div>
 
-            {/* Detailed Analysis */}
-            {result.referenceAnalysis && result.comparisonAnalysis && (
-              <div className="grid md:grid-cols-2 gap-6">
-                {/* Reference Face Analysis */}
-                <div className="bg-card rounded-2xl p-6 shadow-elegant border border-border">
-                  <h4 className="text-xl font-bold mb-4 text-primary">Reference Face Analysis</h4>
-                  
-                  {/* Demographics */}
-                  <div className="space-y-3 mb-6">
-                    <div className="flex justify-between items-center p-3 bg-background rounded-lg">
-                      <span className="text-muted-foreground">Estimated Age</span>
-                      <span className="font-semibold">{Math.round(result.referenceAnalysis.age)} years</span>
-                    </div>
-                    <div className="flex justify-between items-center p-3 bg-background rounded-lg">
-                      <span className="text-muted-foreground">Gender</span>
-                      <span className="font-semibold capitalize">
-                        {result.referenceAnalysis.gender} ({Math.round(result.referenceAnalysis.genderProbability * 100)}%)
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Facial Features */}
-                  <div className="mb-6">
-                    <h5 className="font-semibold mb-3">Facial Measurements</h5>
-                    <div className="space-y-2 text-sm">
-                      {(() => {
-                        const features = getFacialFeatures(result.referenceAnalysis.landmarks);
-                        return (
-                          <>
-                            <div className="flex justify-between p-2 bg-background rounded">
-                              <span className="text-muted-foreground">Face Ratio</span>
-                              <span className="font-mono">{features.faceRatio}</span>
-                            </div>
-                            <div className="flex justify-between p-2 bg-background rounded">
-                              <span className="text-muted-foreground">Eye Distance</span>
-                              <span className="font-mono">{features.eyeDistance}px</span>
-                            </div>
-                            <div className="flex justify-between p-2 bg-background rounded">
-                              <span className="text-muted-foreground">Landmarks Detected</span>
-                              <span className="font-mono">{features.totalLandmarks} points</span>
-                            </div>
-                          </>
-                        );
-                      })()}
-                    </div>
-                  </div>
-
-                  {/* Ethnicity Analysis */}
-                  <div className="mb-6">
-                    <h5 className="font-semibold mb-3">Facial Structure Analysis</h5>
-                    {(() => {
-                      const ethnicity = estimateEthnicity(result.referenceAnalysis);
-                      return (
-                        <div className="space-y-2">
-                          <div className="p-3 bg-background rounded-lg">
-                            <div className="text-sm text-muted-foreground mb-1">Analysis Result</div>
-                            <div className="font-semibold">{ethnicity.primary}</div>
-                            <div className="text-xs text-muted-foreground mt-1">
-                              Confidence: {Math.round(ethnicity.confidence)}%
-                            </div>
-                          </div>
-                          <div className="text-xs text-muted-foreground space-y-1">
-                            {ethnicity.features.map((feature, idx) => (
-                              <div key={idx} className="flex items-center space-x-2">
-                                <div className="w-1.5 h-1.5 rounded-full bg-primary"></div>
-                                <span>{feature}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-
-                  {/* Expressions */}
-                  <div>
-                    <h5 className="font-semibold mb-3">Detected Expressions</h5>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      {Object.entries(result.referenceAnalysis.expressions)
-                        .sort((a, b) => b[1] - a[1])
-                        .slice(0, 4)
-                        .map(([expr, val]) => (
-                          <div key={expr} className="p-2 bg-background rounded">
-                            <div className="capitalize text-muted-foreground">{expr}</div>
-                            <div className="font-semibold">{Math.round(val * 100)}%</div>
-                          </div>
-                        ))}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Comparison Face Analysis */}
-                <div className="bg-card rounded-2xl p-6 shadow-elegant border border-border">
-                  <h4 className="text-xl font-bold mb-4 text-primary">Comparison Face Analysis</h4>
-                  
-                  {/* Demographics */}
-                  <div className="space-y-3 mb-6">
-                    <div className="flex justify-between items-center p-3 bg-background rounded-lg">
-                      <span className="text-muted-foreground">Estimated Age</span>
-                      <span className="font-semibold">{Math.round(result.comparisonAnalysis.age)} years</span>
-                    </div>
-                    <div className="flex justify-between items-center p-3 bg-background rounded-lg">
-                      <span className="text-muted-foreground">Gender</span>
-                      <span className="font-semibold capitalize">
-                        {result.comparisonAnalysis.gender} ({Math.round(result.comparisonAnalysis.genderProbability * 100)}%)
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Facial Features */}
-                  <div className="mb-6">
-                    <h5 className="font-semibold mb-3">Facial Measurements</h5>
-                    <div className="space-y-2 text-sm">
-                      {(() => {
-                        const features = getFacialFeatures(result.comparisonAnalysis.landmarks);
-                        return (
-                          <>
-                            <div className="flex justify-between p-2 bg-background rounded">
-                              <span className="text-muted-foreground">Face Ratio</span>
-                              <span className="font-mono">{features.faceRatio}</span>
-                            </div>
-                            <div className="flex justify-between p-2 bg-background rounded">
-                              <span className="text-muted-foreground">Eye Distance</span>
-                              <span className="font-mono">{features.eyeDistance}px</span>
-                            </div>
-                            <div className="flex justify-between p-2 bg-background rounded">
-                              <span className="text-muted-foreground">Landmarks Detected</span>
-                              <span className="font-mono">{features.totalLandmarks} points</span>
-                            </div>
-                          </>
-                        );
-                      })()}
-                    </div>
-                  </div>
-
-                  {/* Ethnicity Analysis */}
-                  <div className="mb-6">
-                    <h5 className="font-semibold mb-3">Facial Structure Analysis</h5>
-                    {(() => {
-                      const ethnicity = estimateEthnicity(result.comparisonAnalysis);
-                      return (
-                        <div className="space-y-2">
-                          <div className="p-3 bg-background rounded-lg">
-                            <div className="text-sm text-muted-foreground mb-1">Analysis Result</div>
-                            <div className="font-semibold">{ethnicity.primary}</div>
-                            <div className="text-xs text-muted-foreground mt-1">
-                              Confidence: {Math.round(ethnicity.confidence)}%
-                            </div>
-                          </div>
-                          <div className="text-xs text-muted-foreground space-y-1">
-                            {ethnicity.features.map((feature, idx) => (
-                              <div key={idx} className="flex items-center space-x-2">
-                                <div className="w-1.5 h-1.5 rounded-full bg-primary"></div>
-                                <span>{feature}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-
-                  {/* Expressions */}
-                  <div>
-                    <h5 className="font-semibold mb-3">Detected Expressions</h5>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      {Object.entries(result.comparisonAnalysis.expressions)
-                        .sort((a, b) => b[1] - a[1])
-                        .slice(0, 4)
-                        .map(([expr, val]) => (
-                          <div key={expr} className="p-2 bg-background rounded">
-                            <div className="capitalize text-muted-foreground">{expr}</div>
-                            <div className="font-semibold">{Math.round(val * 100)}%</div>
-                          </div>
-                        ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         )}
       </div>
+      ) : (
+        <main className="container mx-auto min-h-[70vh] px-4 py-16">
+          <div className="mx-auto max-w-4xl">
+            <p className="mb-3 text-sm font-semibold uppercase text-secondary">RekognizeAI</p>
+            <h1 className="mb-4 text-4xl font-bold">
+              {currentPage === "/privacy" ? "Privacy" : currentPage === "/transparency" ? "Transparency" : currentPage === "/performance" ? "Performance" : "Identify"}
+            </h1>
+            <p className="mb-10 max-w-2xl text-lg text-muted-foreground">
+              {currentPage === "/privacy" || currentPage === "/transparency"
+                ? "Editable draft copy. Replace or approve this content before public use."
+                : "This section is not available in this evaluation demo yet."}
+            </p>
+
+            {currentPage === "/privacy" ? (
+              <div className="space-y-8">
+                <section>
+                  <h2 className="mb-2 text-xl font-bold">Images in this demo</h2>
+                  <p className="text-muted-foreground">Images you upload or capture are processed in your browser for the current session. They are not sent to RekognizeAI or saved by this demo. Reset clears them; leaving or refreshing the page ends the session.</p>
+                </section>
+                <section>
+                  <h2 className="mb-2 text-xl font-bold">Optional model improvement</h2>
+                  <p className="text-muted-foreground">Image retention is not enabled. The optional checkbox does not upload, save, or retain your images.</p>
+                </section>
+                <section>
+                  <h2 className="mb-2 text-xl font-bold">Services and tracking</h2>
+                  <p className="text-muted-foreground">The app contains no analytics or third-party tracking code. Face model files are requested from jsDelivr when you consent and use Verify; your selected images remain in your browser and are not sent with those requests.</p>
+                </section>
+                <section>
+                  <h2 className="mb-2 text-xl font-bold">Hosting</h2>
+                  <p className="text-muted-foreground">Our hosting provider sets one strictly necessary cookie. It makes sure every page you load comes from the same version of the site. It holds no information about you and expires within 7 days.</p>
+                </section>
+              </div>
+            ) : currentPage === "/transparency" ? (
+              <div className="space-y-8">
+                <section>
+                  <h2 className="mb-2 text-xl font-bold">Evaluation methods</h2>
+                  <p className="text-muted-foreground">Placeholder: add the approved evaluation protocol, test conditions, thresholds, and benchmark sources.</p>
+                </section>
+                <section>
+                  <h2 className="mb-2 text-xl font-bold">Coverage and limitations</h2>
+                  <p className="text-muted-foreground">Placeholder: describe validated use cases, known limitations, and the intended scope of this demo.</p>
+                </section>
+                <section>
+                  <h2 className="mb-2 text-xl font-bold">Governance and updates</h2>
+                  <p className="text-muted-foreground">Placeholder: publish reviewed audit materials, model version details, and update history when available.</p>
+                </section>
+              </div>
+            ) : null}
+          </div>
+        </main>
+      )}
+
+      <footer className="border-t border-border bg-card/60">
+        <div className="container mx-auto px-4 py-6 text-center text-sm text-muted-foreground">
+          Demo for evaluation purposes. Not for identifying people without their consent.
+        </div>
+      </footer>
     </div>
   );
 };
